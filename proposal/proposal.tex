@@ -1,0 +1,139 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{fancyvrb}
+\usepackage{upquote}
+
+\DefineVerbatimEnvironment{record}{Verbatim}{frame=single, fontsize=\footnotesize, samepage=true}
+
+\title{CS6220 Project Proposal:\\Predicting a User's Star Rating for a Restaurant}
+\author{Daniel Cho}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section*{1. Team}
+Daniel Cho (NUID 003182370). 
+
+\section*{2. Code Repository}
+\url{https://github.com/d-yjc/yelp-cs6220}
+
+\section*{3. Dataset}
+\textbf{Yelp Open Dataset} (\url{https://www.yelp.com/dataset}), downloaded.
+It consists of five JSON-lines files (one JSON object per line, about 9.3\,GB total). 
+Reviews span February 2005 to January 2022.
+
+\medskip
+\begin{tabular}{lrp{4.3in}}
+\textbf{File} & \textbf{Records} & \textbf{Contents} \\ \hline
+business & 150,346 & name, location, average stars, attributes (price, noise, \dots), category tags, hours \\
+review & 6,990,280 & user, business, stars (1--5), text, date, useful/funny/cool votes \\
+user & 1,987,897 & review count, join date, friend list, elite years, compliments \\
+tip & 908,915 & short text tips by a user about a business \\
+checkin & 131,930 & per business: list of check-in timestamps \\
+\end{tabular}
+
+\medskip
+This project uses the 52,268 businesses tagged \texttt{Restaurants} and their
+4,724,471 reviews, together with the matching user, tip, and check-in records.
+
+\medskip
+\noindent Sample records (truncated). The review below was written by this user about this restaurant.
+
+\smallskip\noindent\texttt{review}
+\begin{record}
+{"review_id":"KU_O5udG6zpxOg-VcAEodg", "user_id":"mh_-eMZ6K5RLWhZyISBhwA",
+ "business_id":"XQfwVwDr-v0ZS3_CbbE5Xw", "stars":3.0, "useful":0, "funny":0, "cool":0,
+ "text":"If you decide to eat here, just be aware it is going to take about 2 hours ...",
+ "date":"2018-07-07 22:09:11"}
+\end{record}
+\noindent\texttt{business}
+\begin{record}
+{"business_id":"XQfwVwDr-v0ZS3_CbbE5Xw", "name":"Turning Point of North Wales",
+ "city":"North Wales", "state":"PA",
+ "latitude":40.2101961875, "longitude":-75.2236385919,
+ "stars":3.0, "review_count":169, "is_open":1,
+ "attributes":{"NoiseLevel":"u'average'", "Alcohol":"'none'",
+               "RestaurantsPriceRange2":"2", ...},
+ "categories":"Restaurants, Breakfast & Brunch, Food, Juice Bars & Smoothies,
+               American (New), Coffee & Tea, Sandwiches",
+ "hours":{"Monday":"7:30-15:0", ...}}
+\end{record}
+\noindent\texttt{user}
+\begin{record}
+{"user_id":"mh_-eMZ6K5RLWhZyISBhwA", "name":"Melanie", "review_count":33,
+ "yelping_since":"2016-01-13 17:20:44", "useful":32, "funny":3, "cool":8, "elite":"",
+ "friends":"DS9QBM_NWJz1E279Zrao-A, XdXgIs4i5JFvtJf0rJlWsA, ...", "fans":0,
+ "average_stars":4.06, "compliment_hot":0, ...}
+\end{record}
+
+\section*{4. Data Mining Problem}
+
+\subsection*{(a) Type of problem}
+Predict a label: given user $u$, restaurant $r$, and date $t$, we want to predict the star rating
+(1--5) that $u$ will give $r$. In other words, this is a 5-class classification, solved with
+(softmax) logistic regression trained by minimizing cross-entropy:
+\[
+P(y = k \mid x) = \frac{\exp(\beta_{k_0} + \beta_k^\top x)}{\sum_{j=1}^{5} \exp(\beta_{j_0} + \beta_j^\top x)}, \qquad k = 1,\dots,5.
+\]
+
+\noindent The input $x$ (about 180 standardized columns) uses only information dated
+before $t$; review text and snapshot fields that include future reviews (e.g.\ the user's
+\texttt{average\_stars}) are excluded to avoid leakage.
+\begin{itemize}
+  \item \textbf{User:} mean and spread of past ratings, number of past reviews, share of
+        past 1-star and 5-star ratings, years on Yelp, elite years so far, a no-history flag.
+  \item \textbf{Restaurant:} mean and spread of past ratings, number of past reviews and
+        check-ins, price range, common attributes, common category tags (multi-hot), state.
+  \item \textbf{User $\times$ restaurant:} the user's mean past rating in $r$'s categories and
+        at $r$'s price level, distance from $r$ to restaurants the user reviewed before,
+        and the mean past rating of $r$ by the user's friends.
+\end{itemize}
+A linear model on user and restaurant features alone ranks restaurants identically for
+every user, so the user $\times$ restaurant features carry the personalization.
+
+\medskip
+\noindent\textbf{Split (by time, 80/10/10):} train before 2019-09-15 (3,778,168 reviews),
+validation 2019-09-15 to 2020-11-13 (473,691), test from 2020-11-14 (472,612).
+Hyper-parameters (penalty strength, L1 vs.\ L2, class weights, minimum tag frequency)
+are tuned on validation; the final model is retrained on train + validation and
+evaluated once on test.
+
+\subsection*{(b) Measuring success}
+\begin{itemize}
+  \item \textbf{Primary metric:} test cross-entropy (log loss). Predicting the training-set
+        star frequencies for every review scores about 1.37, and no input-independent
+        prediction can score below about 1.32.
+  \item \textbf{Secondary metrics:} accuracy, mean absolute error in stars, per-class
+        recall and the confusion matrix.
+  \item \textbf{Baselines:} always 5-star (53.0\% test accuracy), the user's past mean,
+        the restaurant's past mean, and their combination.
+  \item \textbf{Success} means beating every baseline on test cross-entropy and mean
+        absolute error, with the user $\times$ restaurant features giving a measurable gain.
+  \item \textbf{Over/under-fitting:} compare training and validation cross-entropy across
+        penalty strengths and training-set sizes (though we don't expect severe overfitting given we are working with a subset of the data)
+\end{itemize}
+
+\subsection*{(c) Checking results are meaningful}
+\begin{itemize}
+  \item Group test reviews and compare prediction quality per group: by the user's number
+        of prior reviews (0 / 1--4 / 5+; 44.7\% of test reviews come from users with
+        none), by true star class, by state, by price range, and by restaurant popularity.
+  \item Feature-group ablation: user features only, then + restaurant, then + user $\times$
+        restaurant, to measure what personalization adds.
+  \item Feature importance: permutation importance on validation (correlated features
+        permuted together) and L1 sparsity; check that coefficient signs make sense.
+  \item Inspect individual test reviews that were predicted confidently but wrongly,
+        reading their text for what the model could not know.
+  \item Account for drift: the share of 5-star reviews rises from 41.9\% (train) to
+        53.0\% (test), so validation and test results are compared and class weights are
+        tuned on validation.
+\end{itemize}
+
+\section*{AI Use}
+Claude was used to compute the dataset statistics quoted above in regard to appropriate
+dates for the time-series train/val/test split.
+
+\end{document}
